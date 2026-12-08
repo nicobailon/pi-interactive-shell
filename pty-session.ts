@@ -8,7 +8,7 @@ import {
 	buildPrimaryDeviceAttributesResponse,
 	splitAroundDeviceQueries,
 } from "./pty-protocol.ts";
-import type { ResolvedShellConfig } from "./shell-resolution.ts";
+import { shellInvocation, type ResolvedShellConfig } from "./shell-resolution.ts";
 import { createPtyProcess, type PtyProcess } from "./pty-process.ts";
 import type { OutputCapture } from "./output-source-store.ts";
 
@@ -204,9 +204,10 @@ export class PtyTerminalSession {
 			this.xterm.loadAddon(this.serializer);
 		}
 
-		const shellArgs = [...shellConfig.args, command];
+		const invocation = shellInvocation(shellConfig, command);
+		const shellArgs = invocation.args;
 
-		const mergedEnvRaw = env ? { ...process.env, ...env } : { ...process.env };
+		const mergedEnvRaw = { ...process.env, ...env, ...invocation.env };
 		if (!mergedEnvRaw.TERM) mergedEnvRaw.TERM = "xterm-256color";
 		const mergedEnv: Record<string, string> = {};
 		for (const [key, value] of Object.entries(mergedEnvRaw)) {

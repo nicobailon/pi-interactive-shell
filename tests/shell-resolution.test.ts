@@ -52,4 +52,39 @@ describe("trusted Pi shell resolution", () => {
 			/which requires stdin command transport.*configure shellPath to a Git Bash executable/,
 		);
 	});
+
+	it("accepts env command transport, which Pi 1.8 uses for Git Bash on Windows", async () => {
+		vi.resetModules();
+		const runner = ': "${PI_BASH_COMMAND?missing}"; eval -- "unset PI_BASH_COMMAND; $PI_BASH_COMMAND"';
+		vi.doMock("@earendil-works/pi-coding-agent", () => ({
+			getAgentDir: () => "/tmp/pi-agent",
+			SettingsManager: { create: () => ({ getShellPath: () => undefined }) },
+			getShellConfig: () => ({ shell: "C:\\Program Files\\Git\\bin\\bash.exe", args: ["-c", runner], commandTransport: "env" }),
+		}));
+		const { resolvePiShell } = await import("../shell-resolution.ts");
+
+		expect(resolvePiShell("/tmp/project", true)).toEqual({
+			shell: "C:\\Program Files\\Git\\bin\\bash.exe",
+			args: ["-c", runner],
+			commandTransport: "env",
+		});
+	});
+});
+
+describe("shellInvocation", () => {
+	it("appends the command to argv for argv transport", async () => {
+		const { shellInvocation } = await import("../shell-resolution.ts");
+		expect(shellInvocation({ shell: "/bin/bash", args: ["-c"], commandTransport: "argv" }, "echo hi")).toEqual({
+			args: ["-c", "echo hi"],
+			env: {},
+		});
+	});
+
+	it("passes the command in PI_BASH_COMMAND for env transport", async () => {
+		const { shellInvocation } = await import("../shell-resolution.ts");
+		expect(shellInvocation({ shell: "bash.exe", args: ["-c", "runner"], commandTransport: "env" }, "echo hi")).toEqual({
+			args: ["-c", "runner"],
+			env: { PI_BASH_COMMAND: "echo hi" },
+		});
+	});
 });

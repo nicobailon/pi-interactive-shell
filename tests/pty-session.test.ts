@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChildProcess } from "node:child_process";
 import { createPtyProcess, type PtyProcess } from "../pty-process.ts";
 import { PtyTerminalSession } from "../pty-session.ts";
-import { resolvePiShell } from "../shell-resolution.ts";
+import { resolvePiShell, shellInvocation } from "../shell-resolution.ts";
 import { OUTPUT_SOURCE_REPRESENTATION, type OutputCapture } from "../output-source-store.ts";
 
 vi.mock("@earendil-works/pi-coding-agent", async () => ({
@@ -33,12 +33,13 @@ async function waitForProcessExit(pid: number, timeoutMs = 1000): Promise<void> 
 
 function createLinuxPty(command: string): PtyProcess {
 	const shellConfig = resolvePiShell(process.cwd(), true);
-	const env: Record<string, string> = {};
+	const invocation = shellInvocation(shellConfig, command);
+	const env: Record<string, string> = { ...invocation.env };
 	for (const [key, value] of Object.entries(process.env)) {
-		if (value !== undefined) env[key] = value;
+		if (value !== undefined && !(key in env)) env[key] = value;
 	}
 	if (!env.TERM) env.TERM = "xterm-256color";
-	return createPtyProcess(shellConfig.shell, [...shellConfig.args, command], {
+	return createPtyProcess(shellConfig.shell, invocation.args, {
 		name: "xterm-256color",
 		cols: 80,
 		rows: 24,
@@ -56,6 +57,38 @@ afterEach(() => {
 		if (!pty.processExited) pty.kill("SIGKILL");
 		pty.close();
 	}
+});
+
+describe("PtyTerminalSession command transport", () => {
+	itLinux("passes the command in PI_BASH_COMMAND for env transport and keeps it from the command's environment", async () => {
+		// The runner Pi 1.8 gives Git Bash on Windows; plain bash runs it the same way.
+		const runner = ': "${PI_BASH_COMMAND?missing}"; eval -- "unset PI_BASH_COMMAND; $PI_BASH_COMMAND"';
+		let resolveExit!: (code: number) => void;
+		const exited = new Promise<number>((resolve) => { resolveExit = resolve; });
+		const session = new PtyTerminalSession({
+			command: `printf 'env-%s:%s\\n' "$((6*7))" "\${PI_BASH_COMMAND-unset}"; exit 3`,
+			shellConfig: { shell: "/bin/bash", args: ["-c", runner], commandTransport: "env" },
+		}, { onExit: (code) => resolveExit(code) });
+		sessions.push(session);
+		expect(await exited).toBe(3);
+		expect(session.getRawStream({ stripAnsi: true })).toContain("env-42:unset");
+	});
+
+	itLinux("runs its own command even when the caller's env sets PI_BASH_COMMAND", async () => {
+		const runner = ': "${PI_BASH_COMMAND?missing}"; eval -- "unset PI_BASH_COMMAND; $PI_BASH_COMMAND"';
+		let resolveExit!: () => void;
+		const exited = new Promise<void>((resolve) => { resolveExit = resolve; });
+		const session = new PtyTerminalSession({
+			command: "echo right-command",
+			env: { PI_BASH_COMMAND: "echo wrong-command" },
+			shellConfig: { shell: "/bin/bash", args: ["-c", runner], commandTransport: "env" },
+		}, { onExit: () => resolveExit() });
+		sessions.push(session);
+		await exited;
+		const output = session.getRawStream({ stripAnsi: true });
+		expect(output).toContain("right-command");
+		expect(output).not.toContain("wrong-command");
+	});
 });
 
 describe("PtyTerminalSession cleanup", () => {

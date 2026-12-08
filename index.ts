@@ -52,7 +52,7 @@ import { writeCompletionLog } from "./handoff-utils.ts";
 import { createSessionQueryState, getSessionOutput } from "./session-query.ts";
 import { InteractiveShellCoordinator } from "./runtime-coordinator.ts";
 import { spawn as spawnChildProcess } from "node:child_process";
-import { resolvePiShell, type ResolvedShellConfig } from "./shell-resolution.ts";
+import { resolvePiShell, shellInvocation, type ResolvedShellConfig } from "./shell-resolution.ts";
 import { createJevClient } from "./jev-client.ts";
 import type { JevClient } from "./jev-client.ts";
 import { runOutputSelection, OUTPUT_SELECTOR_POLICY } from "./output-selection-runtime.ts";
@@ -667,10 +667,11 @@ async function runDetectorCommand(
 	cwd?: string,
 ): Promise<DetectorDecision> {
 	return new Promise<DetectorDecision>((resolve, reject) => {
-		const child = spawnChildProcess(shellConfig.shell, [...shellConfig.args, detector.detectorCommand], {
+		const invocation = shellInvocation(shellConfig, detector.detectorCommand);
+		const child = spawnChildProcess(shellConfig.shell, invocation.args, {
 			cwd,
 			stdio: ["pipe", "pipe", "pipe"],
-			env: process.env,
+			env: { ...process.env, ...invocation.env },
 		});
 
 		let stdout = "";

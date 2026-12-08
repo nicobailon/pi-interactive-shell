@@ -21,10 +21,11 @@ type DetectorLaunchCapture = {
 	shell: string;
 	args: string[];
 	cwd?: string;
+	env?: NodeJS.ProcessEnv;
 	stdin: string;
 } | null;
 
-async function setupHarness(options: { detectorStdout?: string; diagnostics?: boolean; agentDir?: string; launchRules?: readonly LaunchPolicyRule[]; backgroundLines?: string[]; toolSchema?: "lean" | "full" } = {}) {
+async function setupHarness(options: { detectorStdout?: string; diagnostics?: boolean; agentDir?: string; launchRules?: readonly LaunchPolicyRule[]; backgroundLines?: string[]; toolSchema?: "lean" | "full"; shellConfig?: { shell: string; args: string[]; commandTransport?: string } } = {}) {
 	let toolDef: any;
 	let monitorOptions: MonitorOptionsCapture = null;
 	let detectorLaunch: DetectorLaunchCapture = null;
@@ -43,11 +44,11 @@ async function setupHarness(options: { detectorStdout?: string; diagnostics?: bo
 	vi.resetModules();
 	vi.doMock("@earendil-works/pi-coding-agent", () => ({
 		getAgentDir: () => options.agentDir ?? "/tmp/pi-agent",
-		getShellConfig: () => ({ shell: "/bin/bash", args: ["-c"] }),
+		getShellConfig: () => options.shellConfig ?? ({ shell: "/bin/bash", args: ["-c"] }),
 		SettingsManager: { create: () => ({ getShellPath: () => undefined }) },
 	}));
 	vi.doMock("node:child_process", () => ({
-		spawn: vi.fn((shell: string, args: string[], spawnOptions: { cwd?: string }) => {
+		spawn: vi.fn((shell: string, args: string[], spawnOptions: { cwd?: string; env?: NodeJS.ProcessEnv }) => {
 			let stdin = "";
 			const child = new EventEmitter() as EventEmitter & {
 				stdout: EventEmitter & { setEncoding: (encoding: string) => void };
@@ -65,7 +66,7 @@ async function setupHarness(options: { detectorStdout?: string; diagnostics?: bo
 				write: writeStdin,
 				end: vi.fn(),
 			};
-			detectorLaunch = { shell, args: [...args], cwd: spawnOptions.cwd, stdin };
+			detectorLaunch = { shell, args: [...args], cwd: spawnOptions.cwd, env: spawnOptions.env, stdin };
 			child.kill = vi.fn();
 			process.nextTick(() => {
 				child.stdout.emit("data", options.detectorStdout ?? "");
@@ -1015,6 +1016,38 @@ describe("monitor mode", () => {
 			matchedText: "FAIL",
 			lineOrDiff: "FAIL first",
 		});
+	});
+
+	it("passes detector commands in PI_BASH_COMMAND for env command transport", async () => {
+		const harness = await setupHarness({ shellConfig: { shell: "bash.exe", args: ["-c", "runner"], commandTransport: "env" } });
+		await harness.toolDef.execute("call-1", {
+			command: "npm test --watch",
+			mode: "monitor",
+			monitor: {
+				strategy: "stream",
+				triggers: [{ id: "fail", literal: "FAIL" }],
+				detector: { detectorCommand: "cat >/dev/null" },
+			},
+		}, undefined, undefined, {
+			hasUI: false,
+			cwd: "/tmp/project",
+			ui: {},
+			sessionManager: { getSessionFile: () => "/tmp/project/session.jsonl" },
+		} as any);
+
+		harness.getMonitorOptions()?.onMonitorEvent?.({
+			strategy: "stream",
+			triggerId: "fail",
+			eventType: "fail",
+			matchedText: "FAIL",
+			lineOrDiff: "FAIL first",
+			stream: "pty",
+		});
+		await harness.waitForMonitorNotification();
+
+		const launch = harness.getDetectorLaunch();
+		expect(launch).toMatchObject({ shell: "bash.exe", args: ["-c", "runner"] });
+		expect(launch?.env?.PI_BASH_COMMAND).toBe("cat >/dev/null");
 	});
 
 	it("rejects detectorCommand decisions with invalid shapes", async () => {

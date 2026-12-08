@@ -4,6 +4,9 @@ All notable changes to the `pi-interactive-shell` extension will be documented i
 
 ## [Unreleased]
 
+### Fixed
+- `interactive_shell` works again on Windows with Pi 1.8, which passes Git Bash its command in the `PI_BASH_COMMAND` environment variable instead of as an argument. Before, every launch failed with "requires stdin command transport".
+
 ## [0.18.0] - 2026-10-27
 
 ### Highlights

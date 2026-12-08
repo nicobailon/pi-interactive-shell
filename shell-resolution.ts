@@ -4,15 +4,30 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 
+// Pi's SHELL_COMMAND_ENV_VAR, not imported: Pi before 1.8 does not export it.
+const SHELL_COMMAND_ENV_VAR = "PI_BASH_COMMAND";
+
 /**
  * Shell configuration resolved once at a new-session launch boundary.
  *
- * Interactive PTYs append their command as an argv argument, so stdin-only
- * shell transports are intentionally rejected by resolvePiShell().
+ * A PTY's stdin belongs to the user, so resolvePiShell() rejects stdin transport.
  */
 export interface ResolvedShellConfig {
 	readonly shell: string;
 	readonly args: readonly string[];
+	/** Absent means `argv`. */
+	readonly commandTransport?: "argv" | "env";
+}
+
+/** Arguments and extra environment that start `command` under `config`. */
+export function shellInvocation(
+	config: ResolvedShellConfig,
+	command: string,
+): { args: string[]; env: Record<string, string> } {
+	if (config.commandTransport === "env") {
+		return { args: [...config.args], env: { [SHELL_COMMAND_ENV_VAR]: command } };
+	}
+	return { args: [...config.args, command], env: {} };
 }
 
 /**
@@ -25,11 +40,13 @@ export interface ResolvedShellConfig {
 export function resolvePiShell(projectCwd: string, projectTrusted: boolean): ResolvedShellConfig {
 	const settingsManager = SettingsManager.create(projectCwd, getAgentDir(), { projectTrusted });
 	const shellConfig = getShellConfig(settingsManager.getShellPath());
+	// Typed as string: Pi versions before 1.8 declare only "argv" | "stdin".
+	const transport: string = shellConfig.commandTransport ?? "argv";
 
-	if (shellConfig.commandTransport !== undefined && shellConfig.commandTransport !== "argv") {
+	if (transport !== "argv" && transport !== "env") {
 		throw new Error(
-			`Pi selected "${shellConfig.shell}", which requires stdin command transport. `
-			+ "interactive_shell PTYs require argv command transport; configure shellPath to a Git Bash executable instead.",
+			`Pi selected "${shellConfig.shell}", which requires ${transport} command transport. `
+			+ "interactive_shell PTYs support argv or env command transport; configure shellPath to a Git Bash executable instead.",
 		);
 	}
 	if (!shellConfig.shell || shellConfig.args.length === 0) {
@@ -39,5 +56,6 @@ export function resolvePiShell(projectCwd: string, projectTrusted: boolean): Res
 	return Object.freeze({
 		shell: shellConfig.shell,
 		args: Object.freeze([...shellConfig.args]),
+		commandTransport: transport,
 	});
 }
