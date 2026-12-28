@@ -230,7 +230,9 @@ class LinuxPtyProcess implements PtyProcess {
 		this.groupPin = groupPin as Duplex;
 
 		try {
-			this.reader = new ReadStream(this.master, {
+			// Bun's tty.ReadStream emits data but ignores Node's onread option.
+			const useDataEvents = Boolean(process.versions.bun);
+			this.reader = new ReadStream(this.master, useDataEvents ? undefined : {
 				onread: {
 					buffer: Buffer.allocUnsafe(64 * 1024),
 					callback: (bytesRead, buffer) => {
@@ -243,6 +245,13 @@ class LinuxPtyProcess implements PtyProcess {
 					},
 				},
 			});
+			if (useDataEvents) {
+				this.reader.on("data", (chunk: Buffer) => {
+					this.reader.pause();
+					this.scheduleReaderResume();
+					this.emitDecoded(this.decoder.write(chunk));
+				});
+			}
 		} catch (error) {
 			try {
 				if (this.pid) process.kill(-this.pid, "SIGKILL");
