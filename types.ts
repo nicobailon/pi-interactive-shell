@@ -281,6 +281,11 @@ export const FOOTER_LINES_COMPACT = 2;
 export const FOOTER_LINES_DIALOG = 6;
 export const HEADER_LINES = 4;
 
+/** RPC supports dialogs but not terminal components. Older Pi hosts omit mode. */
+export function hasTerminalUI(ctx: { hasUI?: boolean; mode?: string }): boolean {
+	return ctx.hasUI !== false && (ctx.mode === undefined || ctx.mode === "tui");
+}
+
 /** Format milliseconds to human-readable duration */
 export function formatDuration(ms: number): string {
 	const seconds = Math.floor(ms / 1000);
