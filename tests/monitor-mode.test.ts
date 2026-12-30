@@ -288,6 +288,24 @@ describe("monitor mode", () => {
 		}
 	});
 
+	it.each(["dispatch", "monitor"])("keeps RPC confirmation and headless %s launches available", async (mode) => {
+		const { toolDef, getLaunchedCommand } = await setupHarness({ launchRules: [{ command: "pi", decision: "ask" }] });
+		const confirm = vi.fn(async () => true);
+		const custom = vi.fn();
+		const params = mode === "dispatch"
+			? { command: "pi", mode, background: true }
+			: { command: "pi", mode, monitor: { strategy: "stream", triggers: [{ id: "done", literal: "done" }] } };
+		const result = await toolDef.execute("rpc", params, undefined, undefined, {
+			mode: "rpc", hasUI: true, cwd: "/tmp/project", ui: { confirm, custom }, sessionManager: { getSessionFile: () => undefined },
+		});
+
+		expect(confirm).toHaveBeenCalledOnce();
+		expect(custom).not.toHaveBeenCalled();
+		expect(getLaunchedCommand()).toBe("pi");
+		expect(result.details).toMatchObject({ mode, background: true, sessionId: "monitor-1" });
+		expect(result.content[0].text).not.toContain("/attach");
+	});
+
 	it("requires monitor object when mode is monitor", async () => {
 		const { toolDef } = await setupHarness();
 		const result = await toolDef.execute("call-1", {

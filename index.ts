@@ -4,7 +4,7 @@ import { isKeyRelease, isKeyRepeat, matchesKey } from "@earendil-works/pi-tui";
 import { InteractiveShellOverlay } from "./overlay-component.ts";
 import { ReattachOverlay } from "./reattach-overlay.ts";
 import { PtyTerminalSession } from "./pty-session.ts";
-import { formatDuration, formatDurationMs } from "./types.ts";
+import { formatDuration, formatDurationMs, hasTerminalUI } from "./types.ts";
 import type {
 	HandsFreeUpdate,
 	InteractiveShellResult,
@@ -68,6 +68,8 @@ if (retainedCoordinator) Object.setPrototypeOf(retainedCoordinator, InteractiveS
 const coordinator = runtimeGlobal[COORDINATOR_KEY] ??= new InteractiveShellCoordinator();
 coordinator.ensureReloadState?.();
 const SIDE_CHAT_SHORTCUT = "alt+/";
+const OVERLAY_UNAVAILABLE = `Interactive shell overlays require Pi's TUI mode. Use mode: "dispatch" with background: true or mode: "monitor" instead.`;
+const ATTACH_UNAVAILABLE = "Attach requires Pi's TUI mode. Use interactive_shell with sessionId to check output instead.";
 
 /** Logs of finished headless sessions, so a late query by sessionId can point at the output instead of only failing.
  * Kept on globalThis like the coordinator: completion callbacks from before a /reload write into the same map. */
@@ -946,6 +948,10 @@ export default function interactiveShellExtension(pi: ExtensionAPI) {
 		},
 	});
 	const spawnOverlay = async (ctx: ExtensionContext, request?: SpawnRequest): Promise<void> => {
+		if (!hasTerminalUI(ctx)) {
+			ctx.ui.notify(OVERLAY_UNAVAILABLE, "error");
+			return;
+		}
 		if (coordinator.isOverlayOpen()) {
 			ctx.ui.notify("An overlay is already open. Close it first.", "error");
 			return;
@@ -1002,7 +1008,7 @@ export default function interactiveShellExtension(pi: ExtensionAPI) {
 		}
 	};
 	const startNewSession = async (params: {
-		ctx: Pick<ExtensionContext, "ui" | "cwd" | "sessionManager" | "isProjectTrusted"> & { hasUI?: boolean };
+		ctx: ExtensionContext;
 		command?: string;
 		spawn?: SpawnRequest;
 		cwd?: string;
@@ -1034,7 +1040,7 @@ export default function interactiveShellExtension(pi: ExtensionAPI) {
 		const effectiveMode = mode ?? "interactive";
 		const isMonitorMode = effectiveMode === "monitor";
 		const returnsImmediately = effectiveMode === "interactive" || effectiveMode === "hands-free" || effectiveMode === "dispatch" || isMonitorMode;
-		const hasUI = ctx.hasUI !== false;
+		const hasTui = hasTerminalUI(ctx);
 		let captureGoal: string | undefined;
 		if (outputSelection) {
 			captureGoal = outputSelection.goal.trim();
@@ -1059,9 +1065,9 @@ export default function interactiveShellExtension(pi: ExtensionAPI) {
 			};
 		}
 		if (!isMonitorMode && !(effectiveMode === "dispatch" && background)) {
-			if (!hasUI) {
+			if (!hasTui) {
 				return {
-					content: [{ type: "text", text: "Interactive shell requires interactive TUI mode" }],
+					content: [{ type: "text", text: OVERLAY_UNAVAILABLE }],
 					isError: true,
 				};
 			}
@@ -1228,8 +1234,9 @@ export default function interactiveShellExtension(pi: ExtensionAPI) {
 			}, makeMonitorCompletionCallback(id, startTime));
 			registerHeadlessActive(id, launchCommand, effectiveReason, session, dispatchMonitor, startTime, config);
 
+			const watchHint = hasTui ? ` User can /attach ${id} to watch.` : "";
 			return {
-				content: [{ type: "text", text: appendWorktreeNotice(`Session dispatched in background (id: ${id}).\nYou'll be notified when it completes. User can /attach ${id} to watch.${handsFree?.autoExitOnQuiet === undefined && !spawnAgent ? `\n${buildQuietAutoCloseLaunchHint(handsFree?.quietThreshold ?? config.handsFreeQuietThreshold, handsFree?.gracePeriod ?? config.autoExitGracePeriod)}` : ""}`, spawnWorktreePath) }],
+				content: [{ type: "text", text: appendWorktreeNotice(`Session dispatched in background (id: ${id}).\nYou'll be notified when it completes.${watchHint}${handsFree?.autoExitOnQuiet === undefined && !spawnAgent ? `\n${buildQuietAutoCloseLaunchHint(handsFree?.quietThreshold ?? config.handsFreeQuietThreshold, handsFree?.gracePeriod ?? config.autoExitGracePeriod)}` : ""}`, spawnWorktreePath) }],
 				details: { sessionId: id, backgroundId: id, mode: "dispatch", background: true, spawnAgent, spawnMode, spawnWorktreePath, ...(source ? { outputSource: { sourceId: source.sourceId, representation: source.capture?.ref.representation, available: source.available } } : {}) },
 			};
 		}
@@ -2108,9 +2115,9 @@ export default function interactiveShellExtension(pi: ExtensionAPI) {
 						isError: true,
 					};
 				}
-				if (!ctx.hasUI) {
+				if (!hasTerminalUI(ctx)) {
 					return {
-						content: [{ type: "text", text: "Attach requires interactive TUI mode" }],
+						content: [{ type: "text", text: ATTACH_UNAVAILABLE }],
 						isError: true,
 					};
 				}
@@ -2352,6 +2359,10 @@ export default function interactiveShellExtension(pi: ExtensionAPI) {
 	pi.registerCommand("attach", {
 		description: "Reattach to a background shell session",
 		handler: async (args, ctx) => {
+			if (!hasTerminalUI(ctx)) {
+				ctx.ui.notify(ATTACH_UNAVAILABLE, "error");
+				return;
+			}
 			if (coordinator.isOverlayOpen()) {
 				ctx.ui.notify("An overlay is already open. Close it first.", "error");
 				return;

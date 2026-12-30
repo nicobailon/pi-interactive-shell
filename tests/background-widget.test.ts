@@ -7,6 +7,50 @@ describe("setupBackgroundWidget", () => {
 		vi.useRealTimers();
 	});
 
+	it("publishes RPC status on startup, changes and ticks, and clears it on exit and cleanup", () => {
+		vi.useFakeTimers();
+		const ui = { setStatus: vi.fn(), setWidget: vi.fn() };
+		const unsubscribe = vi.fn();
+		const sessions = [
+			{ id: "first", command: "pi", startedAt: new Date(), session: { exited: false } },
+			{ id: "second", command: "pi", startedAt: new Date(Date.now() - 5_000), session: { exited: true } },
+		];
+		const onChange = vi.fn((_listener: () => void) => unsubscribe);
+		const cleanup = setupBackgroundWidget({ mode: "rpc", hasUI: true, ui }, { onChange, list: () => sessions });
+		const refresh = onChange.mock.calls[0][0];
+		expect(ui.setStatus).toHaveBeenLastCalledWith("bg-sessions", "1 background session running (0s)");
+
+		sessions[1].session.exited = false;
+		refresh();
+		expect(ui.setStatus).toHaveBeenLastCalledWith("bg-sessions", "2 background sessions running (oldest 5s)");
+		vi.advanceTimersByTime(10_000);
+		expect(ui.setStatus).toHaveBeenLastCalledWith("bg-sessions", "2 background sessions running (oldest 15s)");
+
+		for (const entry of sessions) entry.session.exited = true;
+		refresh();
+		expect(ui.setStatus).toHaveBeenLastCalledWith("bg-sessions", undefined);
+		expect(vi.getTimerCount()).toBe(0);
+
+		sessions[0].session.exited = false;
+		refresh();
+		expect(vi.getTimerCount()).toBe(1);
+		cleanup?.();
+		expect(unsubscribe).toHaveBeenCalledOnce();
+		expect(vi.getTimerCount()).toBe(0);
+		expect(ui.setStatus).toHaveBeenLastCalledWith("bg-sessions", undefined);
+		expect(ui.setWidget).not.toHaveBeenCalled();
+	});
+
+	it("skips UI registration without a UI or a supported status channel", () => {
+		const manager = { onChange: vi.fn(), list: () => [] };
+		const ui = { setWidget: vi.fn(), setStatus: vi.fn() };
+		expect(setupBackgroundWidget({ hasUI: false, ui }, manager)).toBeNull();
+		expect(setupBackgroundWidget({ hasUI: true, mode: "rpc", ui: { setWidget: ui.setWidget } }, manager)).toBeNull();
+		expect(manager.onChange).not.toHaveBeenCalled();
+		expect(ui.setStatus).not.toHaveBeenCalled();
+		expect(ui.setWidget).not.toHaveBeenCalled();
+	});
+
 	it("releases local resources before tolerating stale ctx widget removal", () => {
 		vi.useFakeTimers();
 		const events: string[] = [];

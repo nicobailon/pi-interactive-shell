@@ -1,11 +1,11 @@
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import { formatDuration } from "./types.ts";
+import { formatDuration, hasTerminalUI } from "./types.ts";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import type { InteractiveShellCoordinator } from "./runtime-coordinator.ts";
 
-type BackgroundWidgetContext = Pick<ExtensionContext, "hasUI"> & {
-	ui: Pick<ExtensionContext["ui"], "setWidget">;
+type BackgroundWidgetContext = Pick<ExtensionContext, "hasUI"> & Partial<Pick<ExtensionContext, "mode">> & {
+	ui: Partial<Pick<ExtensionContext["ui"], "setWidget" | "setStatus">>;
 };
 type BackgroundWidgetSession = {
 	id: string;
@@ -26,28 +26,34 @@ export function setupBackgroundWidget(
 	coordinator?: BackgroundWidgetCoordinator,
 ): (() => void) | null {
 	if (!ctx.hasUI) return null;
+	const setWidget = hasTerminalUI(ctx) ? ctx.ui.setWidget?.bind(ctx.ui) : undefined;
+	const setStatus = setWidget ? undefined : ctx.ui.setStatus?.bind(ctx.ui);
+	if (!setWidget && !setStatus) return null;
 
 	let durationTimer: ReturnType<typeof setInterval> | null = null;
 	let tuiRef: { requestRender: () => void } | null = null;
 
-	const requestRender = () => tuiRef?.requestRender();
-	const unsubscribe = sessionManager.onChange(() => {
-		manageDurationTimer();
-		requestRender();
-	});
-
-	function manageDurationTimer() {
-		const sessions = sessionManager.list();
-		const hasRunning = sessions.some((s) => !s.session.exited);
-		if (hasRunning && !durationTimer) {
-			durationTimer = setInterval(requestRender, 10_000);
-		} else if (!hasRunning && durationTimer) {
+	function refresh() {
+		const running = sessionManager.list().filter((s) => !s.session.exited);
+		if (running.length && !durationTimer) {
+			durationTimer = setInterval(refresh, 10_000);
+		} else if (!running.length && durationTimer) {
 			clearInterval(durationTimer);
 			durationTimer = null;
 		}
+		if (setStatus) {
+			if (!running.length) return setStatus("bg-sessions", undefined);
+			const oldest = Math.min(...running.map((s) => s.startedAt.getTime()));
+			const duration = formatDuration(Date.now() - oldest);
+			setStatus("bg-sessions", running.length === 1
+				? `1 background session running (${duration})`
+				: `${running.length} background sessions running (oldest ${duration})`);
+		} else {
+			tuiRef?.requestRender();
+		}
 	}
 
-	ctx.ui.setWidget(
+	setWidget?.(
 		"bg-sessions",
 		(tui: TUI, theme: Theme) => {
 			tuiRef = tui;
@@ -89,7 +95,8 @@ export function setupBackgroundWidget(
 		{ placement: "belowEditor" },
 	);
 
-	manageDurationTimer();
+	const unsubscribe = sessionManager.onChange(refresh);
+	refresh();
 
 	return () => {
 		unsubscribe();
@@ -98,7 +105,8 @@ export function setupBackgroundWidget(
 			durationTimer = null;
 		}
 		try {
-			ctx.ui.setWidget("bg-sessions", undefined);
+			if (setStatus) setStatus("bg-sessions", undefined);
+			else setWidget?.("bg-sessions", undefined);
 		} catch {
 			// The session ctx can be stale during replacement. Local cleanup is already done.
 		}

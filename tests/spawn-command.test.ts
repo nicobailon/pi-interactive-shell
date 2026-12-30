@@ -165,12 +165,45 @@ describe("/spawn command, shortcut, and tool spawn", () => {
 		vi.doUnmock("../spawn.ts");
 	});
 
+	it.each([
+		["rpc", undefined],
+		["rpc", "hands-free"],
+		["rpc", "dispatch"],
+		["print", "interactive"],
+		["json", "interactive"],
+	])("rejects %s foreground launches (%s) even when dialogs are available", async (hostMode, mode) => {
+		const harness = await setupExtensionHarness();
+		const ctx = { ...harness.ctx, mode: hostMode };
+		harness.custom.mockResolvedValue(undefined);
+		const result = await harness.getTool()!.execute("launch", { command: "pi", mode }, undefined, undefined, ctx);
+
+		expect(result.isError).toBe(true);
+		expect(result.content[0].text).toMatch(/TUI.*dispatch.*background: true.*monitor/);
+		expect(result.details).not.toHaveProperty("sessionId");
+		expect(result.details).not.toHaveProperty("status");
+		expect(harness.custom).not.toHaveBeenCalled();
+	});
+
+	it("rejects RPC /spawn and the shortcut before resolving a worktree or opening an overlay", async () => {
+		const harness = await setupExtensionHarness();
+		const ctx = { ...harness.ctx, mode: "rpc" };
+		const spawn = harness.commands.get("spawn")!;
+		await spawn.handler("", ctx);
+		await spawn.handler('"review the diffs" --dispatch', ctx);
+		await harness.shortcuts.get("alt+shift+p")!.handler(ctx);
+
+		expect(harness.notify).toHaveBeenCalledTimes(3);
+		expect(harness.notify).toHaveBeenCalledWith(expect.stringContaining("TUI"), "error");
+		expect((await import("../spawn.ts")).resolveSpawn).not.toHaveBeenCalled();
+		expect(harness.custom).not.toHaveBeenCalled();
+	});
+
 	it("/spawn defaults to the configured default agent", async () => {
 		const harness = await setupExtensionHarness({ spawn: { defaultAgent: "codex" } });
 		const spawn = harness.commands.get("spawn");
 		expect(spawn).toBeDefined();
 
-		await spawn!.handler("", harness.ctx as any);
+		await spawn!.handler("", { ...harness.ctx, mode: "tui" });
 		expect(harness.custom).toHaveBeenCalledTimes(1);
 		expect(harness.getLastOverlayOptions()).toMatchObject({
 			command: "codex",

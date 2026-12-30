@@ -79,6 +79,7 @@ async function setupHarness(initialSessions: MockBackgroundSession[]) {
 
 	return {
 		commands,
+		tool: pi.registerTool.mock.calls[0][0],
 		ctx,
 		notify,
 		sessionManager,
@@ -91,6 +92,29 @@ describe("command session selection", () => {
 		vi.doUnmock("@earendil-works/pi-coding-agent");
 		vi.doUnmock("@earendil-works/pi-tui");
 		vi.doUnmock("../session-manager.ts");
+	});
+
+	it("rejects RPC attach before selecting, taking, or pausing a background session", async () => {
+		const id = "still-running";
+		const harness = await setupHarness([{ id, command: "pi", session: { exited: false }, startedAt: new Date() }]);
+		const ctx = { ...harness.ctx, mode: "rpc" };
+		const pauseSemantic = vi.fn();
+		harness.coordinator.setMonitor(id, { disposed: false, pauseSemantic, dispose: vi.fn() } as never);
+		try {
+			await harness.commands.get("attach")!.handler("", ctx);
+			expect(harness.notify).toHaveBeenCalledWith(expect.stringMatching(/TUI.*sessionId/), "error");
+			const result = await harness.tool.execute("attach", { attach: id, mode: "dispatch" }, undefined, undefined, ctx);
+			expect(result.isError).toBe(true);
+			expect(result.content[0].text).toMatch(/TUI.*sessionId/);
+			expect(ctx.ui.select).not.toHaveBeenCalled();
+			expect(ctx.ui.custom).not.toHaveBeenCalled();
+			expect(harness.sessionManager.take).not.toHaveBeenCalled();
+			expect(harness.sessionManager.get).not.toHaveBeenCalled();
+			expect(pauseSemantic).not.toHaveBeenCalled();
+		} finally {
+			harness.coordinator.endOverlay();
+			harness.coordinator.deleteMonitor(id);
+		}
 	});
 
 	it("/attach preserves full session id when id contains ' - '", async () => {
